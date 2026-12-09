@@ -38,4 +38,4 @@ ctest --test-dir build --output-on-failure
 ./build/terminal-activity
 ```
 
-The project vendors the AXTUI renderer it uses, so it builds independently of the original example.
+Built with **AXTUI**, a new C++ TUI package launching soon. The renderer is included in this repository, so terminal-activity builds independently.
