@@ -1,0 +1,41 @@
+# terminal-activity
+
+A live, chip-inspired activity monitor for macOS terminals. Explore CPU cores, memory, network, CPU cycles and processes, or switch to an animated wall that responds to your Mac.
+
+## Install
+
+Requires macOS and the Xcode Command Line Tools. The installer downloads the source, builds for your Mac, and installs `terminal-activity` in `~/.local/bin`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/govijr/terminal-activity/main/install.sh | sh
+```
+
+If the command isn't found after installation, add `~/.local/bin` to your shell's `PATH`. To install elsewhere, download the script and set `TERMINAL_ACTIVITY_INSTALL_DIR` before running it.
+
+## Run
+
+```sh
+terminal-activity
+terminal-activity --dump
+terminal-activity --no-network
+terminal-activity --shot activity.png --size 120x40
+terminal-activity --view wall
+terminal-activity --help
+```
+
+The live interface requires a terminal with the Kitty graphics protocol, such as Rex, Ghostty, Kitty or WezTerm. It reads local macOS system information and does not need root. `--dump` and `--shot` don't require a graphics-capable terminal.
+
+Click a card or press **1–4** to inspect it. Use **←/→** to change CPU core, **Enter** on a process for details, **/** to filter, **e** for activity events, and **s** to change sort. **w** switches to the animated wall; **f** changes its focus and **l** toggles the legend. Space pauses and **q** quits.
+
+Colors follow terminal-reported theme colors and refresh while running. Some terminals, including Rex 1.0.2, don't report their exact background and foreground; in those cases the monitor approximates them using ANSI palette colors 0 and 7. The event history and process charts last only for the current run.
+
+## Build from source
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+./build/terminal-activity
+```
+
+The project vendors the AXTUI renderer it uses, so it builds independently of the original example.

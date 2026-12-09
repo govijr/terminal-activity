@@ -1,0 +1,132 @@
+#include "dashboard.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <vector>
+
+#include "axtui/axtui.hpp"
+#include "format.hpp"
+#include "palette.hpp"
+
+using namespace axtui;
+namespace terminal_activity {
+namespace {
+Node chart(Ui& ui, const std::string& title, const std::vector<float>& values, Color color, const std::string& scale) {
+  ChartOptions opt;
+  opt.color = color;
+  opt.min = 0;
+  float peak = 0;
+  for (float value : values) if (std::isfinite(value)) peak = std::max(peak, value);
+  const std::string label = scale + "  ·  peak " + count_text(peak);
+  return panel(ui, title, col({line_chart(ui, values, opt).grow(), text(label, ui.theme.faint).clip()}).gap(ui.lh * 0.3f));
+}
+std::vector<float> values(const std::deque<float>& v) { return {v.begin(), v.end()}; }
+std::string span(const Rates& r, size_t n) {
+  return "last ~" + printf_text("%.0f", r.interval * n) + "s  ·  auto scale from 0";
+}
+Node stats(Ui& ui, const std::string& title, const std::vector<std::string>& lines) {
+  std::vector<Node> nodes;
+  for (const auto& line : lines) nodes.push_back(text(line, ui.theme.fg).clip());
+  return panel(ui, title, col(std::move(nodes)).gap(ui.lh * 0.45f));
+}
+}
+
+Node detail_view(Ui& ui, const Rates& r, DashState& st) {
+  const Palette pal(ui.theme);
+  std::vector<Node> body;
+  std::string title;
+  if (st.detail == Detail::Cpu) {
+    title = "CPU / CORE";
+    if (!r.cores.empty()) st.core = std::min(st.core, r.cores.size() - 1);
+    const auto history = st.core < r.core_hist.size() ? r.core_hist[st.core] : std::vector<float>{};
+    const double load = st.core < r.cores.size() ? r.cores[st.core] : 0;
+    ChartOptions o; o.color = pal.coral; o.min = 0; o.max = 1;
+    body.push_back(stats(ui, "CORE " + std::to_string(st.core + 1), {"Current " + percent_text(load), "← / → change core", "Overall " + percent_text(r.cpu) + "  ·  load " + printf_text("%.2f", r.load1)}));
+    body.push_back(panel(ui, "CORE ACTIVITY", col({line_chart(ui, history, o).grow(), text("0–100%  ·  last ~" + printf_text("%.0f", r.interval * history.size()) + "s", ui.theme.faint)})).grow());
+    auto top = ranked(r, Sort::Cpu);
+    std::vector<std::string> names;
+    for (size_t i = 0; i < std::min<size_t>(5, top.size()); ++i) names.push_back(top[i]->name + "  " + printf_text("%.1f%%", top[i]->cpu));
+    names.push_back("System-wide CPU leaders; per-core attribution unavailable");
+    body.push_back(stats(ui, "BUSIEST PROCESSES", names));
+  } else if (st.detail == Detail::Memory) {
+    title = "MEMORY";
+    const auto& m = r.memory;
+    body.push_back(stats(ui, "BREAKDOWN", {"App " + size_text(m.app, 1024) + "  ·  wired " + size_text(m.wired, 1024),
+      "Compressed " + size_text(m.compressed, 1024) + "  ·  cached " + size_text(m.cached, 1024),
+      "Free " + size_text(m.free, 1024) + "  ·  swap " + size_text(m.swap_used, 1024)}));
+    body.push_back(chart(ui, "PAGE-INS / SECOND", r.pagein_hist, pal.coral, span(r, r.pagein_hist.size())).grow());
+    auto top = ranked(r, Sort::Memory);
+    std::vector<std::string> names;
+    for (size_t i = 0; i < std::min<size_t>(5, top.size()); ++i) names.push_back(top[i]->name + "  " + size_text(top[i]->footprint, 1024));
+    body.push_back(stats(ui, "LARGEST PROCESSES", names));
+  } else if (st.detail == Detail::Network) {
+    title = "NETWORK";
+    body.push_back(stats(ui, "THROUGHPUT", {"Download " + size_text(r.rx) + "/s  ·  upload " + size_text(r.tx) + "/s",
+      !r.network_enabled ? "Per-process network and connections disabled" : r.nettop ? "Per-process network available" : "Per-process network unavailable"}));
+    body.push_back(row({chart(ui, "DOWNLOAD / SECOND", r.rx_hist, pal.cyan, span(r, r.rx_hist.size())).grow(),
+                        chart(ui, "UPLOAD / SECOND", r.tx_hist, pal.coral, span(r, r.tx_hist.size())).grow()}).gap(ui.ch).grow());
+    std::vector<std::string> interfaces;
+    for (const auto& i : r.interfaces) interfaces.push_back(i.name + "  ↓ " + size_text(i.in) + "/s  ↑ " + size_text(i.out) + "/s");
+    if (interfaces.empty()) interfaces.push_back("No active interface traffic");
+    body.push_back(stats(ui, "INTERFACES", interfaces));
+  } else if (st.detail == Detail::Cycles) {
+    title = "CPU CYCLES";
+    body.push_back(stats(ui, "CURRENT", {count_text(r.cycles) + " cycles/s  ·  IPC " + printf_text("%.2f", r.ipc), "Summed from readable process counters"}));
+    body.push_back(chart(ui, "CYCLES / SECOND", r.cycles_hist, pal.coral, span(r, r.cycles_hist.size())).grow());
+    body.push_back(chart(ui, "INSTRUCTIONS PER CYCLE", r.ipc_hist, pal.cyan, span(r, r.ipc_hist.size())).grow());
+  } else if (st.detail == Detail::Process) {
+    title = "PROCESS";
+    const auto it = std::find_if(r.processes.begin(), r.processes.end(), [&](const ProcessRate& p) { return p.pid == st.detail_pid; });
+    if (it == r.processes.end()) body.push_back(stats(ui, "PROCESS EXITED", {"This process is no longer visible."}).grow());
+    else {
+      const auto& p = *it;
+      body.push_back(stats(ui, p.name + "  ·  PID " + std::to_string(p.pid), {
+        p.counters ? "CPU " + printf_text("%.1f%%", p.cpu) + "  ·  memory " + size_text(p.footprint, 1024) : "CPU and memory unavailable",
+        p.counters ? "Disk read " + size_text(p.disk_read) + "/s  ·  write " + size_text(p.disk_write) + "/s" : "Disk unavailable",
+        p.has_net ? "Network ↓ " + size_text(p.net_in) + "/s  ↑ " + size_text(p.net_out) + "/s" : "Per-process network unavailable"}));
+      const auto h = r.process_history.find(p.pid);
+      if (h != r.process_history.end()) {
+        body.push_back(row({chart(ui, "CPU %", values(h->second.cpu), pal.coral, span(r, h->second.cpu.size())).grow(),
+                            chart(ui, "MEMORY BYTES", values(h->second.memory), pal.cream, span(r, h->second.memory.size())).grow()}).gap(ui.ch).grow());
+        body.push_back(row({chart(ui, "DISK BYTES / S", values(h->second.disk), pal.cyan, span(r, h->second.disk.size())).grow(),
+                            chart(ui, "NETWORK BYTES / S", values(h->second.network), pal.salmon, span(r, h->second.network.size())).grow()}).gap(ui.ch).grow());
+      }
+      std::vector<std::string> relatives;
+      for (const auto& other : r.processes) {
+        if (other.pid == p.ppid) relatives.push_back("Parent: " + other.name + "  ·  " + std::to_string(other.pid));
+        else if (other.ppid == p.pid && relatives.size() < 5) relatives.push_back("Child: " + other.name + "  ·  " + std::to_string(other.pid));
+      }
+      if (relatives.empty()) relatives.push_back("No visible parent or child processes");
+      body.push_back(stats(ui, "RELATED PROCESSES", relatives));
+      std::vector<std::string> connections;
+      for (const auto& c : r.connections) if (c.pid == p.pid && !c.remote.empty() && connections.size() < 4) connections.push_back(c.local + " → " + c.remote);
+      if (connections.empty()) connections.push_back(r.network_enabled ? "No visible remote connections" : "Connections disabled");
+      body.push_back(stats(ui, "CONNECTIONS", connections));
+    }
+  } else {
+    title = "ACTIVITY EVENTS";
+    if (r.events.empty()) body.push_back(stats(ui, "RECENT", {"No threshold crossings observed yet.", "CPU ≥80%  ·  network ≥10 MB/s  ·  swap growth >64 MB"}).grow());
+    else {
+      st.event = std::min(st.event, r.events.size() - 1);
+      const auto events = r.events;
+      ListOptions options;
+      options.on_open = [&st, events](size_t i) {
+        if (i < events.size() && events[events.size() - 1 - i].pid) {
+          st.detail_pid = events[events.size() - 1 - i].pid;
+          st.detail = Detail::Process;
+        }
+      };
+      body.push_back(panel(ui, "RECENT  ·  enter opens associated process", list(ui, "events", events.size(), st.event,
+        [events, now = r.at, t = ui.theme](size_t i, bool) {
+          const auto& e = events[events.size() - 1 - i];
+          return text(printf_text("%.0f", std::max(0.0, now - e.at)) + "s ago  ·  " + e.description, t.fg).clip();
+        }, options)).grow());
+      body.push_back(text("CPU ≥80%  ·  network ≥10 MB/s  ·  swap growth >64 MB", ui.theme.faint).clip());
+    }
+  }
+  body.insert(body.begin(), text(title, ui.theme.strong, true).scale(1.3f));
+  body.push_back(key_hints(ui, {{"esc", "back"}, {"space", "pause"}, {"q", "quit"}}));
+  return col(std::move(body)).gap(ui.lh * 0.5f).pad(ui.ch * 2, ui.lh * 0.6f);
+}
+}  // namespace terminal_activity

@@ -1,0 +1,296 @@
+#include "sample.hpp"
+
+#include <arpa/inet.h>
+#include <libproc.h>
+#include <mach/mach.h>
+#include <mach/mach_time.h>
+#include <net/if.h>
+#include <net/if_dl.h>
+#include <net/if_var.h>
+#include <netinet/in.h>
+#include <sys/proc_info.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/sysctl.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace terminal_activity {
+namespace {
+
+// The kernel counts process time in Mach absolute-time units: 1 ns on Intel, 125/3 ns on
+// Apple silicon. Ask, rather than guess.
+double mach_to_ns() {
+  static const double scale = [] {
+    mach_timebase_info_data_t tb{};
+    mach_timebase_info(&tb);
+    return tb.denom ? static_cast<double>(tb.numer) / tb.denom : 1.0;
+  }();
+  return scale;
+}
+
+double now_seconds() {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+template <class T>
+bool sysctl_value(const char* name, T& out) {
+  size_t size = sizeof out;
+  return sysctlbyname(name, &out, &size, nullptr, 0) == 0;
+}
+
+std::string sysctl_string(const char* name) {
+  size_t size = 0;
+  if (sysctlbyname(name, nullptr, &size, nullptr, 0) != 0 || size == 0) return {};
+  std::string s(size, '\0');
+  if (sysctlbyname(name, s.data(), &size, nullptr, 0) != 0) return {};
+  s.resize(std::strlen(s.c_str()));
+  return s;
+}
+
+void read_cpu(Snapshot& s) {
+  natural_t n = 0;
+  processor_info_array_t info = nullptr;
+  mach_msg_type_number_t count = 0;
+  if (host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &n, &info, &count) != KERN_SUCCESS) return;
+  const auto* ticks = reinterpret_cast<processor_cpu_load_info_t>(info);
+  for (natural_t i = 0; i < n; ++i) {
+    Core c;
+    c.user = ticks[i].cpu_ticks[CPU_STATE_USER];
+    c.system = ticks[i].cpu_ticks[CPU_STATE_SYSTEM];
+    c.idle = ticks[i].cpu_ticks[CPU_STATE_IDLE];
+    c.nice = ticks[i].cpu_ticks[CPU_STATE_NICE];
+    s.cores.push_back(c);
+  }
+  vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(info), count * sizeof(integer_t));
+}
+
+void read_memory(Snapshot& s) {
+  Memory& m = s.memory;
+  sysctl_value("hw.memsize", m.total);
+  const uint64_t page = static_cast<uint64_t>(sysconf(_SC_PAGESIZE));
+  vm_statistics64_data_t vm{};
+  mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+  if (host_statistics64(mach_host_self(), HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&vm), &count) == KERN_SUCCESS) {
+    const uint64_t purgeable = vm.purgeable_count;
+    const uint64_t internal = vm.internal_page_count;
+    m.app = (internal > purgeable ? internal - purgeable : 0) * page;
+    m.wired = static_cast<uint64_t>(vm.wire_count) * page;
+    m.compressed = static_cast<uint64_t>(vm.compressor_page_count) * page;
+    m.cached = (static_cast<uint64_t>(vm.external_page_count) + purgeable) * page;
+    m.used = m.app + m.wired + m.compressed;
+    m.free = m.total > m.used + m.cached ? m.total - m.used - m.cached : 0;
+    m.pageins = vm.pageins;
+    m.pageouts = vm.pageouts;
+    m.faults = vm.faults;
+  }
+  xsw_usage swap{};
+  if (sysctl_value("vm.swapusage", swap)) {
+    m.swap_used = swap.xsu_used;
+    m.swap_total = swap.xsu_total;
+  }
+}
+
+void read_interfaces(Snapshot& s) {
+  int mib[6] = {CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0};
+  size_t len = 0;
+  if (sysctl(mib, 6, nullptr, &len, nullptr, 0) != 0 || len == 0) return;
+  std::vector<char> buf(len);
+  if (sysctl(mib, 6, buf.data(), &len, nullptr, 0) != 0) return;
+  char* end = buf.data() + len;
+  for (char* p = buf.data(); p + sizeof(if_msghdr) <= end;) {
+    const auto* hdr = reinterpret_cast<const if_msghdr*>(p);
+    if (hdr->ifm_msglen == 0) break;
+    if (hdr->ifm_type == RTM_IFINFO2) {
+      const auto* m = reinterpret_cast<const if_msghdr2*>(p);
+      const auto* dl = reinterpret_cast<const sockaddr_dl*>(m + 1);
+      Interface f;
+      f.name.assign(dl->sdl_data, dl->sdl_nlen);
+      f.up = (m->ifm_flags & IFF_UP) != 0;
+      f.loopback = (m->ifm_flags & IFF_LOOPBACK) != 0;
+      f.in_bytes = m->ifm_data.ifi_ibytes;
+      f.out_bytes = m->ifm_data.ifi_obytes;
+      s.interfaces.push_back(std::move(f));
+    }
+    p += hdr->ifm_msglen;
+  }
+}
+
+void read_host(Snapshot& s) {
+  s.cpu_model = sysctl_string("machdep.cpu.brand_string");
+  int cpus = 0;
+  if (sysctl_value("hw.logicalcpu", cpus)) s.logical_cpus = cpus;
+  timeval boot{};
+  if (sysctl_value("kern.boottime", boot)) {
+    s.boot_time = static_cast<uint64_t>(boot.tv_sec);
+    const double up = std::difftime(std::time(nullptr), boot.tv_sec);
+    s.uptime_s = up > 0 ? static_cast<uint64_t>(up) : 0;
+  }
+  double load[1] = {0};
+  if (getloadavg(load, 1) == 1) s.load1 = load[0];
+}
+
+std::string process_name(pid_t pid) {
+  char path[PROC_PIDPATHINFO_MAXSIZE] = {};
+  if (proc_pidpath(pid, path, sizeof path) > 0) {
+    const std::string full = path;
+    const auto slash = full.rfind('/');
+    return slash == std::string::npos ? full : full.substr(slash + 1);
+  }
+  char name[256] = {};
+  proc_name(pid, name, sizeof name);
+  return name[0] ? std::string(name) : "pid " + std::to_string(pid);
+}
+
+struct NetBytes {
+  uint64_t in = 0, out = 0;
+};
+
+// nettop prints one line per process: "name.pid,bytes_in,bytes_out,". Names can hold dots and
+// commas, so the numbers are read from the end of the line.
+bool read_nettop(std::unordered_map<int, NetBytes>& out) {
+  FILE* f = popen("/usr/bin/nettop -P -L 1 -J bytes_in,bytes_out -x 2>/dev/null", "r");
+  if (!f) return false;
+  char buf[4096];
+  while (std::fgets(buf, sizeof buf, f)) {
+    std::string line = buf;
+    while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+    if (line.empty() || line.back() != ',') continue;
+    line.pop_back();
+    const auto comma_out = line.rfind(',');
+    if (comma_out == std::string::npos || comma_out == 0) continue;
+    const auto comma_in = line.rfind(',', comma_out - 1);
+    if (comma_in == std::string::npos) continue;
+    const std::string who = line.substr(0, comma_in);
+    const auto dot = who.rfind('.');
+    if (dot == std::string::npos) continue;  // the header line has no name
+    char* end = nullptr;
+    const long pid = std::strtol(who.c_str() + dot + 1, &end, 10);
+    if (end == who.c_str() + dot + 1 || *end != '\0' || pid <= 0) continue;
+    NetBytes b;
+    b.in = std::strtoull(line.c_str() + comma_in + 1, nullptr, 10);
+    b.out = std::strtoull(line.c_str() + comma_out + 1, nullptr, 10);
+    out[static_cast<int>(pid)] = b;
+  }
+  pclose(f);
+  return !out.empty();
+}
+
+const char* tcp_state_name(int state) {
+  // The values of TSI_S_* in sys/proc_info.h, in order.
+  static const char* const names[] = {"CLOSED",   "LISTEN",   "SYN_SENT",   "SYN_RECEIVED", "ESTABLISHED", "CLOSE_WAIT",
+                                      "FIN_WAIT_1", "CLOSING", "LAST_ACK",   "FIN_WAIT_2",   "TIME_WAIT"};
+  return state >= 0 && state < 11 ? names[state] : "UNKNOWN";
+}
+
+template <class Addr>
+std::string endpoint(int family, const Addr& addr, unsigned port) {
+  char text[INET6_ADDRSTRLEN] = {};
+  if (family == AF_INET6) inet_ntop(AF_INET6, &addr.ina_6, text, sizeof text);
+  else inet_ntop(AF_INET, &addr.ina_46.i46a_addr4, text, sizeof text);
+  return std::string(text) + ":" + std::to_string(ntohs(static_cast<uint16_t>(port)));
+}
+
+void add_socket(const socket_fdinfo& fd, Process& p, Snapshot& s) {
+  const socket_info& si = fd.psi;
+  Connection c;
+  c.pid = p.pid;
+  c.process = p.name;
+  if (si.soi_kind == SOCKINFO_TCP) {
+    const auto& tcp = si.soi_proto.pri_tcp;
+    c.protocol = si.soi_family == AF_INET6 ? "tcp6" : "tcp4";
+    c.state = tcp_state_name(tcp.tcpsi_state);
+    c.local = endpoint(si.soi_family, tcp.tcpsi_ini.insi_laddr, tcp.tcpsi_ini.insi_lport);
+    if (tcp.tcpsi_ini.insi_fport != 0) c.remote = endpoint(si.soi_family, tcp.tcpsi_ini.insi_faddr, tcp.tcpsi_ini.insi_fport);
+  } else if (si.soi_kind == SOCKINFO_IN && si.soi_protocol == IPPROTO_UDP) {
+    const auto& udp = si.soi_proto.pri_in;
+    c.protocol = si.soi_family == AF_INET6 ? "udp6" : "udp4";
+    c.local = endpoint(si.soi_family, udp.insi_laddr, udp.insi_lport);
+    if (udp.insi_fport != 0) c.remote = endpoint(si.soi_family, udp.insi_faddr, udp.insi_fport);
+  } else {
+    return;  // Unix sockets and the rest aren't network connections
+  }
+  ++p.sockets;
+  s.connections.push_back(std::move(c));
+}
+
+void read_sockets(Process& p, Snapshot& s) {
+  const int size = proc_pidinfo(p.pid, PROC_PIDLISTFDS, 0, nullptr, 0);
+  if (size <= 0) return;
+  std::vector<proc_fdinfo> fds(static_cast<size_t>(size) / sizeof(proc_fdinfo) + 4);
+  const int got = proc_pidinfo(p.pid, PROC_PIDLISTFDS, 0, fds.data(), static_cast<int>(fds.size() * sizeof(proc_fdinfo)));
+  if (got <= 0) return;
+  const size_t n = static_cast<size_t>(got) / sizeof(proc_fdinfo);
+  for (size_t i = 0; i < n; ++i) {
+    if (fds[i].proc_fdtype != PROX_FDTYPE_SOCKET) continue;
+    socket_fdinfo si{};
+    if (proc_pidfdinfo(p.pid, fds[i].proc_fd, PROC_PIDFDSOCKETINFO, &si, sizeof si) <= 0) continue;
+    add_socket(si, p, s);
+  }
+}
+
+void read_processes(Snapshot& s, bool network) {
+  int count = proc_listallpids(nullptr, 0);
+  if (count <= 0) return;
+  std::vector<pid_t> pids(static_cast<size_t>(count) + 64);
+  count = proc_listallpids(pids.data(), static_cast<int>(pids.size() * sizeof(pid_t)));
+  if (count <= 0) return;
+
+  std::unordered_map<int, NetBytes> net;
+  s.nettop = network && read_nettop(net);
+  s.processes.reserve(static_cast<size_t>(count));
+  for (int i = 0; i < count; ++i) {
+    const pid_t pid = pids[static_cast<size_t>(i)];
+    if (pid <= 0) continue;
+    Process p;
+    p.pid = pid;
+    p.name = process_name(pid);
+    proc_bsdinfo bsd{};
+    if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, sizeof bsd) == sizeof bsd) p.ppid = static_cast<int>(bsd.pbi_ppid);
+    rusage_info_v4 ri{};
+    if (proc_pid_rusage(pid, RUSAGE_INFO_V4, reinterpret_cast<rusage_info_t*>(&ri)) == 0) {
+      p.counters = true;
+      p.started = ri.ri_proc_start_abstime;
+      p.cpu_ns = static_cast<uint64_t>(static_cast<double>(ri.ri_user_time + ri.ri_system_time) * mach_to_ns());
+      p.cycles = ri.ri_cycles;
+      p.instructions = ri.ri_instructions;
+      p.resident = ri.ri_resident_size;
+      p.footprint = ri.ri_phys_footprint;
+      p.disk_read = ri.ri_diskio_bytesread;
+      p.disk_written = ri.ri_diskio_byteswritten;
+    }
+    if (network) read_sockets(p, s);
+    if (auto it = net.find(pid); it != net.end()) {
+      p.has_net = true;
+      p.net_in = it->second.in;
+      p.net_out = it->second.out;
+    }
+    s.processes.push_back(std::move(p));
+  }
+}
+
+}  // namespace
+
+Snapshot sample(bool network) {
+  Snapshot s;
+  s.at = now_seconds();
+  s.network_enabled = network;
+  read_cpu(s);
+  read_memory(s);
+  read_interfaces(s);
+  read_host(s);
+  read_processes(s, network);
+  return s;
+}
+
+}  // namespace terminal_activity

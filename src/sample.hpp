@@ -1,0 +1,73 @@
+// What this Mac is doing, read from the kernel and from nettop. Nothing here needs root.
+//
+// Almost everything is a running total since boot (or since a process started). Only memory
+// in use and the list of connections are snapshots. model.hpp turns two readings into rates.
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace terminal_activity {
+
+struct Core {
+  // Ticks since boot. They're 32-bit, so take differences as uint32_t.
+  uint32_t user = 0, system = 0, idle = 0, nice = 0;
+};
+
+struct Memory {
+  uint64_t total = 0;                        // bytes of RAM
+  uint64_t used = 0;                         // app + wired + compressed, as Activity Monitor counts it
+  uint64_t app = 0, wired = 0, compressed = 0, cached = 0, free = 0;  // bytes
+  uint64_t swap_used = 0, swap_total = 0;    // bytes
+  uint64_t pageins = 0, pageouts = 0, faults = 0;  // running totals, in pages
+};
+
+struct Interface {
+  std::string name;
+  bool up = false, loopback = false;
+  uint64_t in_bytes = 0, out_bytes = 0;  // running totals
+};
+
+struct Process {
+  int pid = 0, ppid = 0;
+  uint64_t started = 0;
+  std::string name;
+  bool counters = false;                     // the kernel let us read its counters
+  uint64_t cpu_ns = 0;                       // running total of user + system time
+  uint64_t cycles = 0, instructions = 0;     // running totals, from the CPU's counters
+  uint64_t resident = 0, footprint = 0;      // bytes now
+  uint64_t disk_read = 0, disk_written = 0;  // running totals
+  bool has_net = false;                      // nettop reported it
+  uint64_t net_in = 0, net_out = 0;          // running totals, from nettop
+  int sockets = 0;                           // TCP and UDP sockets it has open
+};
+
+struct Connection {
+  int pid = 0;
+  std::string process;
+  std::string protocol;       // "tcp4", "tcp6", "udp4" or "udp6"
+  std::string local, remote;  // "address:port". Remote is empty when there is no peer
+  std::string state;          // TCP state such as "ESTABLISHED" or "LISTEN"; empty for UDP
+};
+
+struct Snapshot {
+  double at = 0;  // seconds, from a steady clock
+  std::string cpu_model;
+  int logical_cpus = 0;
+  std::vector<Core> cores;
+  Memory memory;
+  std::vector<Interface> interfaces;
+  std::vector<Process> processes;
+  std::vector<Connection> connections;
+  double load1 = 0;
+  uint64_t uptime_s = 0;
+  uint64_t boot_time = 0;  // seconds since 1970, when the Mac booted
+  bool nettop = false;     // whether per-process network counters were read
+  bool network_enabled = true;
+};
+
+// Reads everything. With `network` false it skips sockets and nettop, which are most of the
+// time (about 0.1 s on a busy Mac).
+Snapshot sample(bool network = true);
+
+}  // namespace terminal_activity
