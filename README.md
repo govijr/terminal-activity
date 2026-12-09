@@ -1,6 +1,17 @@
-# terminal-activity
+<div align="center">
 
-A live, chip-inspired activity monitor for macOS terminals. Explore CPU cores, memory, network, CPU cycles and processes, or switch to an animated wall that responds to your Mac.
+# Terminal Activity
+### A live, chip-inspired activity monitor for macOS terminals. Explore CPU cores, memory, network, CPU cycles and processes, or switch to an animated wall that responds to your Mac.
+
+[![CI](https://github.com/govijr/fix-storage/actions/workflows/ci.yml/badge.svg)](https://github.com/govijr/fix-storage/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/govijr/fix-storage?color=4ade80)](https://github.com/govijr/fix-storage/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![macOS | Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
+
+
+<img width="3344" height="2160" alt="image" src="https://github.com/user-attachments/assets/9df7a44c-5059-465a-ac94-e9a9f46a0178" />
+
+</div>
 
 ## Install
 
