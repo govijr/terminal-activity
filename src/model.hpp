@@ -55,7 +55,7 @@ struct Rates {
   std::string cpu_model;
   int logical_cpus = 0;
   uint64_t uptime_s = 0;
-  uint64_t boot_time = 0;  // seconds since 1970, when the Mac booted
+  uint64_t boot_time = 0;  // seconds since 1970, when the computer booted
 
   // Memory: the latest reading, and how fast the kernel is reading pages back in
   Memory memory;

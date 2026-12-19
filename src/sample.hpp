@@ -1,4 +1,5 @@
-// What this Mac is doing, read from the kernel and from nettop. Nothing here needs root.
+// What this computer is doing: on macOS from the kernel and nettop, on Linux from /proc and
+// /sys. Nothing here needs root, though Linux shows other users' disk use and sockets only to root.
 //
 // Almost everything is a running total since boot (or since a process started). Only memory
 // in use and the list of connections are snapshots. model.hpp turns two readings into rates.
@@ -34,6 +35,7 @@ struct Process {
   uint64_t started = 0;
   std::string name;
   bool counters = false;                     // the kernel let us read its counters
+  // Cycles and instructions are macOS only; they stay 0 on Linux.
   uint64_t cpu_ns = 0;                       // running total of user + system time
   uint64_t cycles = 0, instructions = 0;     // running totals, from the CPU's counters
   uint64_t resident = 0, footprint = 0;      // bytes now
@@ -63,8 +65,8 @@ struct Snapshot {
   std::vector<Connection> connections;
   double load1 = 0;
   uint64_t uptime_s = 0;
-  uint64_t boot_time = 0;  // seconds since 1970, when the Mac booted
-  bool nettop = false;     // whether per-process network counters were read
+  uint64_t boot_time = 0;  // seconds since 1970, when the computer booted
+  bool nettop = false;     // whether per-process network counters were read (macOS only)
   bool network_enabled = true;
 };
 

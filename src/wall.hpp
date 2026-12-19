@@ -1,5 +1,5 @@
 // The playful view: a wall of chips, lit into a shape that moves, the way the video's tiles do.
-// The wall is seeded from this Mac (its chip, memory and boot time), and every live reading moves
+// The wall is seeded from this computer (its chip, memory and boot time), and every live reading moves
 // it: each core lights its own band, memory sets the colours, network sets the cyan and the
 // arrows, cycles set the speed, IPC sets the detail, page-ins and disk set how often chips change,
 // and the process names and ports become the labels.
@@ -31,7 +31,7 @@ struct WallState {
   std::vector<int> label_cols;  // the columns each label takes, made with the labels
 };
 
-// The seed for this Mac: the same on every run until it reboots.
+// The seed for this computer: the same on every run until it reboots.
 uint64_t machine_seed(const Rates& r);
 
 // The labels the chips show, made from one reading.

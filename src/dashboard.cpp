@@ -64,7 +64,7 @@ Node area_plot(std::vector<float> a, Color ca, std::vector<float> b, Color cb) {
 
 Node header(Ui& ui, const Rates& r, bool paused) {
   const Theme& t = ui.theme;
-  const std::string machine = r.cpu_model.empty() ? "This Mac" : r.cpu_model;
+  const std::string machine = r.cpu_model.empty() ? "This computer" : r.cpu_model;
   const std::string facts = machine + "  ·  " + std::to_string(r.logical_cpus) + " cores  ·  " +
                             size_text(static_cast<double>(r.memory.total), 1024) + " memory  ·  up " +
                             uptime_text(r.uptime_s);
