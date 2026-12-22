@@ -107,7 +107,7 @@ struct Frame {
   uint64_t seed = 0;
   Shape shape{};
   Palette palette{Theme::for_background(rgb(0x0b0b0b))};
-  double clock = 0, phase = 0, churn = 0, detail = 0, load = 0, cpu = 0, sweep = 0;
+  double change_clock = 0, scan = 0, phase = 0, detail = 0, load = 0, cpu = 0;
   std::vector<double> cores;
   double weights[6] = {};
   std::vector<std::string> labels;
@@ -120,9 +120,7 @@ void draw_wall(Paint& p, Rect area, const Frame& f, float ch, float lh) {
   const int cols = static_cast<int>(area.w / ch);
   const int rows = static_cast<int>((area.h + gap_y) / pitch);
   const int cores = static_cast<int>(f.cores.size());
-  const double scan = std::fmod(f.clock * f.sweep, 1.0);  // a line that sweeps across, lighting chips
   const float radius = chip_h * 0.22f;
-  const double speed = 1 + f.churn;  // more page-ins and disk, more chips change
   for (int row = 0; row < rows; ++row) {
     const float y = area.y + static_cast<float>(row) * pitch;
     const double v = (row * pitch + chip_h / 2) / area.h;
@@ -139,13 +137,13 @@ void draw_wall(Paint& p, Rect area, const Frame& f, float ch, float lh) {
       // Each chip changes at its own pace, so the wall keeps moving even when the shape doesn't.
       const double period = 0.6 + 2.2 * U(H(id, 1));
       const double offset = U(H(id, 2)) * period;
-      const uint64_t tick = static_cast<uint64_t>(std::floor((f.clock * speed + offset) / period));
+      const uint64_t tick = static_cast<uint64_t>(std::floor((f.change_clock + offset) / period));
       const uint64_t roll = H(id, tick, 3);
 
       const int band = cores ? std::min(cores - 1, static_cast<int>(u * cores)) : -1;
       const double core_load = band >= 0 ? f.cores[static_cast<size_t>(band)] : f.cpu;
       const double threshold = 0.56 - 0.9 * core_load - 0.2 * std::min(f.load, 1.0);
-      const bool sweeping = std::fabs(u - scan) < 0.03;
+      const bool sweeping = std::fabs(u - f.scan) < 0.03;  // a line that sweeps across, lighting chips
       const bool lit = field(f.shape, u, v, f.phase, f.detail) > threshold || sweeping;
 
       int kind = kKindDim;
@@ -275,7 +273,10 @@ Node wall(Ui& ui, const Rates& r, WallState& st, bool paused) {
 
   if (!paused) {
     const double dt = std::clamp(ui.dt, 0.0, 0.1);
-    st.clock += dt;
+    // Add up each speed over time. Multiplying the total time by a speed that changes makes everything
+    // jump, further the longer the wall has run.
+    st.change_clock += dt * (1 + st.churn);  // more page-ins and disk, more chips change
+    st.scan = std::fmod(st.scan + dt * (0.05 + 0.1 * st.cycles), 1.0);
     st.phase += dt * (0.25 + 0.9 * st.cycles);  // a busier CPU morphs faster
     ui.next_frame(1.0 / 30);
   }
@@ -284,13 +285,12 @@ Node wall(Ui& ui, const Rates& r, WallState& st, bool paused) {
   f.palette = Palette(ui.theme);
   f.seed = st.seed;
   f.shape = shape_of(st.seed);
-  f.clock = st.clock;
+  f.change_clock = st.change_clock;
+  f.scan = st.scan;
   f.phase = st.phase;
-  f.churn = st.churn;
   f.detail = 0.3 * st.detail;
   f.load = st.load;
   f.cpu = st.cpu;
-  f.sweep = 0.05 + 0.1 * st.cycles;
   f.cores = st.cores;
   std::copy(std::begin(st.weights), std::end(st.weights), std::begin(f.weights));
   f.labels = st.labels;

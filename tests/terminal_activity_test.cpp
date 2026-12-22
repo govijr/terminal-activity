@@ -369,6 +369,38 @@ static void temperature_readings() {
   CHECK(tester.shows("47°C") && tester.shows("44°C"));
 }
 
+// How many of the wall's pixels change each frame while the machine gets busier, after it has run for `age` seconds.
+static double wall_change_per_frame(double age) {
+  Rates r = busy_rates();
+  r.faults = 0;
+  WallState st;
+  axtui::Tester tester([&](axtui::Ui& ui) { return wall(ui, r, st, false); }, axtui::TermSize{120, 40, 8, 16});
+  tester.play(0.05);
+  for (double t = 0; t < age; t += 0.1) {
+    tester.ui().dt = 0.1;
+    wall(tester.ui(), r, st, false);
+  }
+  r.faults = 40000;
+  constexpr int kFrames = 30;
+  double changed = 0;
+  std::vector<uint8_t> before = pixels(tester.canvas());
+  for (int i = 0; i < kFrames; ++i) {
+    tester.play(1.0 / 60);
+    const std::vector<uint8_t> now = pixels(tester.canvas());
+    for (size_t p = 0; p < now.size(); p += 4) changed += !std::equal(&now[p], &now[p] + 4, &before[p]);
+    before = now;
+  }
+  return changed / kFrames;
+}
+
+// A wall that has run for a while redraws no more than a new one, so it doesn't get slower.
+static void wall_change_does_not_grow_with_time() {
+  const double fresh = wall_change_per_frame(1), old = wall_change_per_frame(600);
+  std::printf("wall pixels changed a frame: %.0f fresh, %.0f after ten minutes\n", fresh, old);
+  CHECK(fresh > 0);
+  CHECK(old < fresh * 2);
+}
+
 int main() {
   temperature_readings();
   terminal_palette();
@@ -386,6 +418,7 @@ int main() {
   wall_labels_come_from_the_machine();
   reroll_changes_the_seed();
   wall_moves_and_lights();
+  wall_change_does_not_grow_with_time();
   live_sampler();
   if (failures) {
     std::printf("terminal_activity tests: %d failed\n", failures);

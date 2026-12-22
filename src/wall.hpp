@@ -19,7 +19,8 @@ struct WallState {
   bool seeded = false;
   bool settled = false;   // the first reading is shown at once; later ones ease in
   uint64_t seed = 0;
-  double clock = 0;       // seconds of motion; stops while paused
+  double change_clock = 0;  // decides when chips change; runs faster with page-ins and disk use, stops while paused
+  double scan = 0;        // where the sweeping line is, from 0 to 1 across the wall
   double phase = 0;       // where the shape is; runs faster when the CPU has more cycles to spend
   double last_at = -1;    // the reading the labels were made from
 
