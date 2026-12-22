@@ -1,4 +1,5 @@
-// Pictures from files: PNG, JPEG, GIF (its first frame), HEIC and whatever else the system can read.
+// Pictures from files. On macOS: PNG, JPEG, GIF (its first frame), HEIC and whatever else the
+// system can read. On Linux: PNG.
 #pragma once
 #include <memory>
 #include <string>

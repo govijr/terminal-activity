@@ -143,8 +143,13 @@ static void real_readings() {
   CHECK(s.processes.size() > 1);
   CHECK(!s.interfaces.empty());
   bool counted = false;
+#if defined(__APPLE__)
   for (const Process& p : s.processes) counted = counted || (p.counters && p.cycles > 0);
   CHECK(counted);  // the CPU's cycle counter is readable without root
+#else
+  for (const Process& p : s.processes) counted = counted || (p.counters && p.cpu_ns > 0 && p.resident > 0);
+  CHECK(counted);  // Linux has no unprivileged per-process cycle counter, so check CPU time
+#endif
 
   Monitor m;
   m.update(s);

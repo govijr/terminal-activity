@@ -1,4 +1,4 @@
-// terminal-activity: watch this Mac's CPU cycles, memory, network and processes, in the terminal.
+// terminal-activity: watch this computer's CPU cycles, memory, network and processes, in the terminal.
 #include <algorithm>
 #include <chrono>
 #include <cctype>
@@ -24,7 +24,7 @@ using namespace terminal_activity;
 namespace {
 
 const char* kHelp =
-    "terminal-activity: watch this Mac's CPU cycles, memory, network and processes.\n\n"
+    "terminal-activity: watch this computer's CPU cycles, memory, network and processes.\n\n"
     "  terminal-activity                     the live view. It needs a terminal with the kitty graphics protocol,\n"
     "                             such as Rex, Ghostty, kitty or WezTerm\n"
     "  terminal-activity --dump              print one reading as text, then exit\n"
@@ -145,7 +145,7 @@ int shot(const Options& o) {
 int dump(const Options& o) {
   Monitor monitor;
   const Rates r = measure(monitor, o);
-  const std::string machine = r.cpu_model.empty() ? "this Mac" : r.cpu_model;
+  const std::string machine = r.cpu_model.empty() ? "this computer" : r.cpu_model;
   std::printf("%s, %d cores, %s memory, up %s, load %s\n\n", machine.c_str(), r.logical_cpus,
               size_text(static_cast<double>(r.memory.total), 1024).c_str(), uptime_text(r.uptime_s).c_str(),
               printf_text("%.2f", r.load1).c_str());
