@@ -369,6 +369,63 @@ static void temperature_readings() {
   CHECK(tester.shows("47°C") && tester.shows("44°C"));
 }
 
+// How many of the wall's pixels change each frame while the machine gets busier, after it has run for `age` seconds.
+static double wall_change_per_frame(double age) {
+  Rates r = busy_rates();
+  r.faults = 0;
+  WallState st;
+  axtui::Tester tester([&](axtui::Ui& ui) { return wall(ui, r, st, false); }, axtui::TermSize{120, 40, 8, 16});
+  tester.play(0.05);
+  for (double t = 0; t < age; t += 0.1) {
+    tester.ui().dt = 0.1;
+    wall(tester.ui(), r, st, false);
+  }
+  r.faults = 40000;
+  constexpr int kFrames = 30;
+  double changed = 0;
+  std::vector<uint8_t> before = pixels(tester.canvas());
+  for (int i = 0; i < kFrames; ++i) {
+    tester.play(1.0 / 60);
+    const std::vector<uint8_t> now = pixels(tester.canvas());
+    for (size_t p = 0; p < now.size(); p += 4) changed += !std::equal(&now[p], &now[p] + 4, &before[p]);
+    before = now;
+  }
+  return changed / kFrames;
+}
+
+// A wall that has run for a while redraws no more than a new one, so it doesn't get slower.
+static void wall_change_does_not_grow_with_time() {
+  const double fresh = wall_change_per_frame(1), old = wall_change_per_frame(600);
+  std::printf("wall pixels changed a frame: %.0f fresh, %.0f after ten minutes\n", fresh, old);
+  CHECK(fresh > 0);
+  CHECK(old < fresh * 2);
+}
+
+// A sprite is drawn once, however often it's shown, and placing it leaves the pixels alone.
+static void sprites_are_drawn_once() {
+  axtui::Canvas c(40, 20);
+  int drawn = 0;
+  auto show = [&](const std::string& key, int x) {
+    c.sprite(key, x, 2, 6, 4, axtui::rgb(0x000000), [&](axtui::Canvas& picture) {
+      ++drawn;
+      picture.rect({0, 0, 6, 4}, axtui::rgb(0xff0000));
+    });
+  };
+  auto red = [&](int x) { return c.row(3)[x * 4] == 255 && c.row(3)[x * 4 + 1] == 0; };
+  c.clear(axtui::rgb(0x000000));
+  show("a", 1);
+  show("a", 20);
+  CHECK(drawn == 1 && red(2) && red(21) && !red(10) && c.placed().empty());
+  c.place_sprites(true);
+  c.clear(axtui::rgb(0x000000));
+  show("a", 1);
+  show("b", 20);
+  CHECK(drawn == 2 && !red(2) && c.placed().size() == 2);
+  CHECK(c.placed()[0].sprite->id != c.placed()[1].sprite->id);
+  show("a", 37);  // reaches past the edge, so it's copied in instead
+  CHECK(c.placed().size() == 2 && red(38));
+}
+
 int main() {
   temperature_readings();
   terminal_palette();
@@ -386,6 +443,8 @@ int main() {
   wall_labels_come_from_the_machine();
   reroll_changes_the_seed();
   wall_moves_and_lights();
+  sprites_are_drawn_once();
+  wall_change_does_not_grow_with_time();
   live_sampler();
   if (failures) {
     std::printf("terminal_activity tests: %d failed\n", failures);

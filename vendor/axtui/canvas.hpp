@@ -2,6 +2,10 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -39,6 +43,13 @@ struct Bitmap {
 // A smooth copy of another size. Draw this instead of shrinking a big picture every frame.
 Bitmap resized(const Bitmap& b, int w, int h);
 
+// An opaque picture that is drawn once and shown many times. `id` is never used again for another picture.
+struct Sprite {
+  uint32_t id = 0;
+  int w = 0, h = 0;
+  std::vector<uint8_t> rgba;
+};
+
 class Canvas {
  public:
   Canvas() = default;
@@ -65,11 +76,19 @@ class Canvas {
   void ring(float cx, float cy, float radius, float thickness, float from, float to, Color c);
   void image(const Bitmap& b, Rect r, float radius = 0, float alpha = 1);
   void glyph(const Glyph& g, int x, int baseline, Color c);
+  // Shows the picture called `key`, calling `draw` to make it only the first time. Everything that changes how
+  // it looks must be in the key. If the terminal can place pictures itself, it shows them above everything else here.
+  void sprite(const std::string& key, int x, int y, int w, int h, Color background, const std::function<void(Canvas&)>& draw);
 
   // Limits drawing to `r` within the current limit, until pop_clip().
   void push_clip(Rect r);
   void pop_clip();
   bool clipped_out(Rect r) const;
+
+  // Leaves sprites for the terminal to place, instead of copying them into the pixels.
+  void place_sprites(bool on) { place_sprites_ = on; }
+  struct Placed { int x, y; std::shared_ptr<const Sprite> sprite; };
+  const std::vector<Placed>& placed() const { return placed_; }  // since the last clear()
 
  private:
   struct Clip { int x0, y0, x1, y1; };
@@ -88,6 +107,13 @@ class Canvas {
     std::vector<std::pair<int, int>> rows;  // which pixels show in each
   };
   DotShape dot_;
+
+  struct Kept { std::shared_ptr<const Sprite> sprite; uint64_t used; };
+  std::unordered_map<std::string, Kept> sprites_;
+  std::vector<Placed> placed_;
+  uint64_t frame_ = 0;
+  uint32_t next_sprite_ = 0;
+  bool place_sprites_ = false;
 
   int w_ = 0, h_ = 0;
   std::vector<uint8_t> px_;

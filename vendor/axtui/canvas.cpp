@@ -33,6 +33,10 @@ void Canvas::resize(int w, int h) {
 }
 
 void Canvas::clear(Color c) {
+  placed_.clear();
+  ++frame_;
+  constexpr size_t kMaxSprites = 2048;  // about 20 MB of chips on a high-resolution screen
+  if (sprites_.size() > kMaxSprites) std::erase_if(sprites_, [this](const auto& s) { return s.second.used + 1 < frame_; });
   const uint8_t one[4] = {c.r, c.g, c.b, 255};
   for (size_t i = 0; i < static_cast<size_t>(w_) * 4; i += 4) std::memcpy(px_.data() + i, one, 4);
   for (int y = 1; y < h_; ++y) std::memcpy(px_.data() + static_cast<size_t>(y) * w_ * 4, px_.data(), static_cast<size_t>(w_) * 4);
@@ -83,7 +87,20 @@ void Canvas::rounded(Rect r, Color c, float radius, float thickness) {
       span(a, b, y, c);
       continue;
     }
+    // On a row through the corners, everything between them is covered equally.
+    int same0 = x1, same1 = x1;
+    if (thickness <= 0 && radius >= 1) {
+      same0 = std::clamp(first_pixel(r.x + radius + 2, x0, x1), x0, x1);
+      same1 = std::clamp(last_pixel(r.right() - radius - 2, x0, x1), same0, x1);
+      const float qy = std::fabs(y + 0.5f - cy) - (r.h / 2 - radius);
+      span(same0, same1, y, c.alpha(std::clamp(0.5f - (std::max(qy, 0.f) - radius), 0.f, 1.f)));
+    }
     for (int x = x0; x < x1; ++x, p += 4) {
+      if (x == same0 && same1 > same0) {
+        p += static_cast<size_t>(same1 - same0) * 4;
+        x = same1;
+        if (x >= x1) break;
+      }
       float cover = 1;
       if (inner_row && x > r.x + edge && x < r.right() - edge) {
         if (thickness > 0) {
@@ -101,6 +118,28 @@ void Canvas::rounded(Rect r, Color c, float radius, float thickness) {
       if (cover > 0) blend(p, c, cover * c.a);
     }
   }
+}
+
+void Canvas::sprite(const std::string& key, int x, int y, int w, int h, Color background, const std::function<void(Canvas&)>& draw) {
+  if (w <= 0 || h <= 0) return;
+  Kept& kept = sprites_[key];
+  if (!kept.sprite) {
+    Canvas c(w, h);
+    c.clear(background);
+    draw(c);
+    kept.sprite = std::make_shared<const Sprite>(Sprite{++next_sprite_, w, h, std::move(c.px_)});
+  }
+  kept.used = frame_;
+  const Sprite& s = *kept.sprite;
+  const int x0 = std::max(x, clip_.x0), x1 = std::min(x + s.w, clip_.x1), y0 = std::max(y, clip_.y0), y1 = std::min(y + s.h, clip_.y1);
+  if (x0 >= x1 || y0 >= y1) return;
+  if (place_sprites_ && x0 == x && x1 == x + s.w && y0 == y && y1 == y + s.h) {
+    placed_.push_back({x, y, kept.sprite});
+    return;
+  }
+  for (int row = y0; row < y1; ++row)
+    std::memcpy(px_.data() + (static_cast<size_t>(row) * w_ + x0) * 4, s.rgba.data() + (static_cast<size_t>(row - y) * s.w + (x0 - x)) * 4,
+                static_cast<size_t>(x1 - x0) * 4);
 }
 
 // A run of whole pixels. The same as blending each one, but the compiler can do many at once.

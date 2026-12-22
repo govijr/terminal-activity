@@ -16,6 +16,11 @@ void push(std::deque<T>& q, T v) {
   if (q.size() > kHistory) q.pop_front();
 }
 
+void push(std::vector<float>& v, float value) {
+  if (v.size() >= kHistory) v.erase(v.begin());
+  v.push_back(value);
+}
+
 template <class T>
 std::vector<float> as_vector(const std::deque<T>& q) {
   return std::vector<float>(q.begin(), q.end());

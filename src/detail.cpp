@@ -21,7 +21,6 @@ Node chart(Ui& ui, const std::string& title, const std::vector<float>& values, C
   const std::string label = scale + "  ·  peak " + count_text(peak);
   return panel(ui, title, col({line_chart(ui, values, opt).grow(), text(label, ui.theme.faint).clip()}).gap(ui.lh * 0.3f));
 }
-std::vector<float> values(const std::deque<float>& v) { return {v.begin(), v.end()}; }
 std::string span(const Rates& r, size_t n) {
   return "last ~" + printf_text("%.0f", r.interval * n) + "s  ·  auto scale from 0";
 }
@@ -87,10 +86,10 @@ Node detail_view(Ui& ui, const Rates& r, DashState& st) {
         p.has_net ? "Network ↓ " + size_text(p.net_in) + "/s  ↑ " + size_text(p.net_out) + "/s" : "Per-process network unavailable"}));
       const auto h = r.process_history.find(p.pid);
       if (h != r.process_history.end()) {
-        body.push_back(row({chart(ui, "CPU %", values(h->second.cpu), pal.coral, span(r, h->second.cpu.size())).grow(),
-                            chart(ui, "MEMORY BYTES", values(h->second.memory), pal.cream, span(r, h->second.memory.size())).grow()}).gap(ui.ch).grow());
-        body.push_back(row({chart(ui, "DISK BYTES / S", values(h->second.disk), pal.cyan, span(r, h->second.disk.size())).grow(),
-                            chart(ui, "NETWORK BYTES / S", values(h->second.network), pal.salmon, span(r, h->second.network.size())).grow()}).gap(ui.ch).grow());
+        body.push_back(row({chart(ui, "CPU %", h->second.cpu, pal.coral, span(r, h->second.cpu.size())).grow(),
+                            chart(ui, "MEMORY BYTES", h->second.memory, pal.cream, span(r, h->second.memory.size())).grow()}).gap(ui.ch).grow());
+        body.push_back(row({chart(ui, "DISK BYTES / S", h->second.disk, pal.cyan, span(r, h->second.disk.size())).grow(),
+                            chart(ui, "NETWORK BYTES / S", h->second.network, pal.salmon, span(r, h->second.network.size())).grow()}).gap(ui.ch).grow());
       }
       std::vector<std::string> relatives;
       for (const auto& other : r.processes) {

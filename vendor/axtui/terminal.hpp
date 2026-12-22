@@ -47,6 +47,7 @@ class Terminal {
   // terminals say they can read shared memory, and then can't.
   bool image_failed() const { return image_failed_; }
   void stop_shared_memory() { shm_ = false, image_failed_ = false; }
+  void clear_image_failed() { image_failed_ = false; }
   bool held_keys() const { return want_held_ && keyboard_; }
   std::optional<Color> background() const { return colors_.background ? colors_.background : colors_.palette[0]; }
   const TerminalColors& colors() const { return colors_; }

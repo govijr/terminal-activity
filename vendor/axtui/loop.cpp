@@ -125,11 +125,14 @@ std::string run(App& app, LoopOptions options) {
       continue;
     }
     drawn = now();
+    canvas.place_sprites(presenter.can_place_sprites());
     const double delay = app.frame(canvas, drawn);
     next = delay < 0 ? -1 : drawn + std::max(delay, least);
     float cx, cy;
     app.caret(cx, cy);
+    const bool placing = presenter.can_place_sprites();
     alive = presenter.present(canvas, cx, cy);
+    if (placing != presenter.can_place_sprites()) next = 0;  // the sprites have to be drawn another way
   }
   term.close();
   return "";

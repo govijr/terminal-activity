@@ -40,7 +40,7 @@ struct ActivityEvent {
 };
 
 struct ProcessHistory {
-  std::deque<float> cpu, memory, disk, network;
+  std::vector<float> cpu, memory, disk, network;  // vectors, because an almost empty deque takes 4 KB on macOS
 };
 
 struct Rates {
